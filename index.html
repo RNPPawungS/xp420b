@@ -27,7 +27,6 @@ progress{width:100%;height:12px}details{margin-top:12px}summary{padding:10px 0;f
 <section><h2>ตัวอย่างฉลาก</h2><canvas id="pv"></canvas>
 <div class="row" style="justify-content:center"><button id="prev" aria-label="หน้าก่อน">‹</button><span id="pn">1 / 1</span><button id="next" aria-label="หน้าถัดไป">›</button></div>
 <div class="row" style="margin-top:12px"><button class="go" id="one" disabled>พิมพ์หน้านี้</button><button id="all" disabled>พิมพ์ทุกหน้า</button><button id="stop" hidden>หยุด</button></div>
-<p id="rd" aria-live="polite" style="margin:10px 0 0;font-size:14px"></p>
 <progress id="bar" value="0" max="1" hidden></progress></section>
 <div style="display:grid;gap:16px">
 <section><h2>เชื่อมต่อ</h2><div class="row"><button class="go" id="spp">เชื่อมต่อ Bluetooth</button><button id="ble">เชื่อมต่อแบบ BLE</button></div>
@@ -47,7 +46,6 @@ progress{width:100%;height:12px}details{margin-top:12px}summary{padding:10px 0;f
 <label>หมุนภาพ<select id="rot"><option value="auto">อัตโนมัติ</option><option value="0">0°</option><option value="90">90°</option><option value="180">180°</option><option value="270">270°</option></select></label>
 <label>จุดตัดขาว-ดำ<input type="number" id="thr" value="160" min="1" max="254"></label>
 <label class="c"><input type="checkbox" id="trim" checked>ตัดขอบขาวแล้วขยายเต็มฉลาก</label>
-<label class="c"><input type="checkbox" id="pre" checked>ส่งข้อมูลไปรอที่เครื่องพิมพ์ก่อนกดพิมพ์</label>
 <label class="c"><input type="checkbox" id="dith">ไล่เฉดสำหรับรูปถ่าย</label>
 <label class="c"><input type="checkbox" id="inv">สลับขาว-ดำ ถ้าพิมพ์ออกมากลับสี</label>
 <label class="c"><input type="checkbox" id="flip">กลับหัวฉลาก</label></div></details></section></div>
@@ -59,7 +57,7 @@ progress{width:100%;height:12px}details{margin-top:12px}summary{padding:10px 0;f
 <script>
 {
 const $=i=>document.getElementById(i), DPMM=8; // 203 dpi
-const FIELDS=['w','h','gap','den','spd','ox','oy','rot','trim','pre','thr','dith','inv','flip','fs'];
+const FIELDS=['w','h','gap','den','spd','ox','oy','rot','trim','thr','dith','inv','flip','fs'];
 let pages=[],cur=0,link=null,busy=false,stopNow=false,loadId=0;
 
 /* ---------- ค่าที่ตั้งไว้ ---------- */
@@ -123,7 +121,7 @@ function textPage(t){
 }
 function show(){
   const r=render(pages[cur]),p=$('pv');p.width=r.W;p.height=r.H;p.getContext('2d').drawImage(r.c,0,0);
-  $('pn').textContent=`${pages.length?cur+1:1} / ${pages.length||1}`;ui();queue();
+  $('pn').textContent=`${pages.length?cur+1:1} / ${pages.length||1}`;ui();
 }
 function ui(){
   const n=pages.length;$('prev').disabled=busy||cur<1;$('next').disabled=busy||cur>=n-1;
@@ -134,43 +132,11 @@ function ui(){
 /* ---------- คำสั่ง TSPL ---------- */
 const enc=new TextEncoder();
 const head=()=>`SIZE ${num('w')} mm,${num('h')} mm\r\nGAP ${num('gap')} mm,0 mm\r\nDIRECTION ${$('flip').checked?0:1}\r\nREFERENCE 0,0\r\nSPEED ${$('spd').value}\r\nDENSITY ${Math.round(num('den'))}\r\nCLS\r\n`;
-const MAXCMD=4096; // จำกัดขนาดต่อคำสั่ง ถ้าการส่งขาดกลางทางจะกู้คืนได้
-// ส่งเฉพาะส่วนที่มีสีดำ: แบ่งเป็นแถบ ข้ามช่องขาว แล้วรวมช่องที่ตรงกันในแนวตั้ง
-function inkRects(bits,wb,H){
-  const COST=28;let best=null;
-  for(const sh of[8,16,32,64]){
-    const out=[];let open=[],total=0;
-    for(let y=0;y<H;y+=sh){
-      const h=Math.min(sh,H-y),runs=[];let run=null;
-      for(let q=0;q<wb;q++){
-        let ink=false;for(let j=0;j<h&&!ink;j++)ink=bits[(y+j)*wb+q]!==255;
-        if(!ink)continue;
-        if(run&&(q-run.x-run.w)*h<=COST)run.w=q+1-run.x;else runs.push(run={x:q,y,w:1,h});
-      }
-      const next=[];
-      for(const n of runs){const o=open.find(o=>o.x===n.x&&o.w===n.w&&o.w*(o.h+h)<=MAXCMD);if(o){o.h+=h;next.push(o)}else{out.push(n);next.push(n);total+=COST}total+=n.w*h}
-      open=next;
-    }
-    if(!best||total<best.total)best={total,out};
-  }
-  return best.out;
+function job(src){
+  const r=render(src),b=$('inv').checked?r.bits.map(v=>~v&255):r.bits;
+  const a=enc.encode(`\r\n${head()}BITMAP 0,0,${r.wb},${r.H},0,`),z=enc.encode(`\r\nPRINT 1,${Math.round(num('copies'))}\r\n`);
+  const o=new Uint8Array(a.length+b.length+z.length);o.set(a);o.set(b,a.length);o.set(z,a.length+b.length);return o;
 }
-// คำสั่งวาดภาพหนึ่งใบ แยกเป็นรายการ เพื่อหยุดระหว่างคำสั่งได้โดยไม่ขาดกลางภาพ
-function body(src){
-  const{bits,wb,H}=render(src),flip=$('inv').checked?255:0,cmds=[enc.encode(`\r\n${head()}`)];
-  for(const t of inkRects(bits,wb,H)){
-    const step=Math.max(1,Math.floor(MAXCMD/t.w));
-    for(let y=t.y;y<t.y+t.h;y+=step){
-      const h=Math.min(step,t.y+t.h-y),a=enc.encode(`BITMAP ${t.x*8},${y},${t.w},${h},0,`),o=new Uint8Array(a.length+t.w*h+2);
-      o.set(a);for(let j=0;j<h;j++)for(let q=0;q<t.w;q++)o[a.length+j*t.w+q]=bits[(y+j)*wb+t.x+q]^flip;
-      o.set([13,10],o.length-2);cmds.push(o);
-    }
-  }
-  return cmds;
-}
-const printCmd=()=>enc.encode(`PRINT 1,${Math.round(num('copies'))}\r\n`);
-const bytes=c=>c.reduce((n,b)=>n+b.length,0);
-const same=(a,b)=>a.length===b.length&&a.every((x,i)=>x.length===b[i].length&&x.every((v,j)=>v===b[i][j]));
 function testJob(){const{W,H}=size();return enc.encode(`\r\n${head()}BOX 16,16,${W-16},${H-16},4\r\nTEXT 48,60,"3",0,2,2,"XP-420B OK"\r\nTEXT 48,130,"3",0,1,1,"${num('w')} x ${num('h')} mm"\r\nQRCODE 48,190,M,8,A,0,"XP-420B"\r\nPRINT 1,1\r\n`)}
 
 /* ---------- Bluetooth ---------- */
@@ -178,8 +144,8 @@ const lost=l=>{if(link===l){link=null;say('การเชื่อมต่อ�
 async function drop(){const l=link;link=null;if(l)await l.close().catch(()=>{})}
 async function connectSpp(){
   if(!navigator.serial)throw Error(isSecureContext?'Chrome นี้ไม่รองรับ Bluetooth แบบ Serial (ต้องเป็น Chrome 138 ขึ้นไป) ให้ลองปุ่ม BLE':'ต้องเปิดหน้านี้ผ่านลิงก์ https จึงจะใช้ Bluetooth ได้');
-  const port=await navigator.serial.requestPort();await drop();await port.open({baudRate:9600,bufferSize:8192});
-  const w=port.writable.getWriter(),l={name:'Bluetooth',size:4096,write:b=>w.write(b),close:async()=>{try{w.releaseLock()}finally{await port.close()}}};
+  const port=await navigator.serial.requestPort();await drop();await port.open({baudRate:9600,bufferSize:4096});
+  const w=port.writable.getWriter(),l={name:'Bluetooth',size:2048,write:b=>w.write(b),close:async()=>{try{w.releaseLock()}finally{await port.close()}}};
   port.addEventListener('disconnect',()=>lost(l));return l;
 }
 // บริการ BLE ที่โมดูลเครื่องพิมพ์ทั่วไปใช้ ยังไม่ยืนยันว่ารุ่นนี้ใช้ตัวไหน
@@ -201,58 +167,20 @@ function noPrinter(){
   return`ยังไม่ได้เลือกเครื่องพิมพ์\nถ้าไม่มีชื่อเครื่องพิมพ์ในรายการ: 1) เปิดเครื่องพิมพ์ 2) จับคู่ในการตั้งค่า Bluetooth ของ${ANDROID?'มือถือ':'คอมพิวเตอร์'} 3) ปิดหน้านี้ในอุปกรณ์อื่นที่เชื่อมต่ออยู่ แล้วลองใหม่`;
 }
 async function connect(fn){
-  try{const l=await fn();link=l;l.fresh=true;ready=null;quietUntil=0;say(`เชื่อมต่อแล้ว: ${l.name}\nกดพิมพ์ใบทดสอบก่อนใช้งานจริง`)}
-  catch(e){FIREFOX&&fn===connectBle?say('Firefox ไม่รองรับการเชื่อมต่อแบบ BLE\nใช้ปุ่มเชื่อมต่อ Bluetooth หรือเปิดด้วย Google Chrome',1):['NotFoundError','NotAllowedError','SecurityError'].includes(e.name)?say(noPrinter()):say(`เชื่อมต่อไม่ได้: ${e.message}`,1)}ui();queue();
-}
-// เติมบรรทัดว่างครั้งแรกหลังเชื่อมต่อ เผื่อครั้งก่อนมีคำสั่งภาพค้างส่งไม่ครบ
-const FLUSH=enc.encode('\r\n'.repeat(MAXCMD/2+32));
-async function transmit(l,cmds,progress,cancelled){
-  if(l.fresh){l.fresh=false;cmds=[FLUSH,...cmds]}
-  const total=bytes(cmds);let sent=0;
-  for(const b of cmds){
-    if(cancelled&&cancelled())return false;
-    for(let i=0;i<b.length;i+=l.size){if(link!==l)throw Error('การเชื่อมต่อหลุด');await l.write(b.slice(i,i+l.size));sent+=Math.min(l.size,b.length-i);progress(sent/total)}
-  }
-  return true;
-}
-
-/* ส่งภาพไปรอในหน่วยความจำเครื่องพิมพ์ แล้วค่อยส่ง PRINT ตอนกดพิมพ์ */
-let ready=null,loading=null,timer=0,quietUntil=0;
-// เวลาพิมพ์โดยประมาณของ n ใบ (มิลลิวินาที) ระหว่างนี้ไม่ส่งข้อมูลล่วงหน้า เพราะอาจทำให้เครื่องหยุดกลางใบ
-const printMs=n=>n*(num('h')+num('gap'))/(+$('spd').value*25.4)*1000+2000;
-const note=t=>{$('rd').textContent=t};
-function queue(ms=700){
-  clearTimeout(timer);note('');if(loading)loading.stop=true;
-  if(link&&!busy&&pages[cur]&&$('pre').checked){const wait=quietUntil-performance.now();if(wait>ms)note('รอเครื่องพิมพ์พิมพ์ใบนี้ให้จบ');timer=setTimeout(preload,Math.max(ms,wait))}
-}
-async function preload(){
-  if(loading)await loading.done;
-  if(busy||loading||!link||!pages[cur]||!$('pre').checked)return;
-  const l=link,cmds=body(pages[cur]);
-  if(ready&&ready.l===l&&same(ready.cmds,cmds)){note('พร้อมพิมพ์ทันที');return}
-  const me=loading={l,cmds,stop:false};ready=null;
-  me.done=(async()=>{
-    try{if(await transmit(l,cmds,f=>{if(!me.stop)note(`กำลังส่งข้อมูลไปรอที่เครื่องพิมพ์ ${Math.round(f*100)}%`)},()=>me.stop)){ready={l,cmds};if(!me.stop&&!busy)note('พร้อมพิมพ์ทันที')}}
-    catch(e){note('');if(link===l){say(`ส่งไม่สำเร็จ: ${e.message}\nปิดเปิดเครื่องพิมพ์แล้วเชื่อมต่อใหม่`,1);await drop();ui()}}
-    finally{loading=null}
-  })();
+  try{const l=await fn();link=l;say(`เชื่อมต่อแล้ว: ${l.name}\nกดพิมพ์ใบทดสอบก่อนใช้งานจริง`)}
+  catch(e){FIREFOX&&fn===connectBle?say('Firefox ไม่รองรับการเชื่อมต่อแบบ BLE\nใช้ปุ่มเชื่อมต่อ Bluetooth หรือเปิดด้วย Google Chrome',1):['NotFoundError','NotAllowedError','SecurityError'].includes(e.name)?say(noPrinter()):say(`เชื่อมต่อไม่ได้: ${e.message}`,1)}ui();
 }
 async function send(makers){
-  if(busy||!link)return;busy=true;stopNow=false;clearTimeout(timer);ui();const l=link,t0=performance.now();let done=0,sent=0;
+  if(busy||!link)return;busy=true;stopNow=false;ui();const l=link;let done=0;
   try{for(const mk of makers){
       if(stopNow)break; // หยุดได้ระหว่างหน้าเท่านั้น เพื่อไม่ให้คำสั่งขาดกลางภาพ
-      const job=mk();say(`กำลังส่งใบที่ ${done+1} จาก ${makers.length}`);
-      if(loading){if(!job.cmds||!same(loading.cmds,job.cmds))loading.stop=true;await loading.done}
-      if(link!==l)throw Error('การเชื่อมต่อหลุด');
-      const hit=job.cmds&&ready&&ready.l===l&&same(ready.cmds,job.cmds),out=hit?[job.end]:[...(job.cmds||[]),job.end];
-      ready=null;note('');sent+=bytes(out);
-      await transmit(l,out,f=>{$('bar').value=(done+f)/makers.length});
-      done++;quietUntil=Math.max(quietUntil,performance.now())+printMs(job.cmds?Math.round(num('copies')):1)}
-    say(stopNow?`หยุดแล้ว ส่งไป ${done} จาก ${makers.length} ใบ`:`ส่งไปที่เครื่องพิมพ์แล้ว ${done} ใบ (${(sent/1024).toFixed(1)} KB ใน ${((performance.now()-t0)/1000).toFixed(1)} วินาที)`)}
+      const b=mk();say(`กำลังส่งใบที่ ${done+1} จาก ${makers.length}`);
+      for(let i=0;i<b.length;i+=l.size){if(link!==l)throw Error('การเชื่อมต่อหลุด');await l.write(b.slice(i,i+l.size));$('bar').value=(done+Math.min(1,(i+l.size)/b.length))/makers.length}
+      done++}
+    say(stopNow?`หยุดแล้ว ส่งไป ${done} จาก ${makers.length} ใบ`:`ส่งไปที่เครื่องพิมพ์แล้ว ${done} ใบ`)}
   catch(e){say(`ส่งไม่สำเร็จ: ${e.message}\nปิดเปิดเครื่องพิมพ์แล้วเชื่อมต่อใหม่`,1);if(link===l)await drop()}
-  busy=false;ui();queue();
+  busy=false;ui();
 }
-const pageJob=p=>()=>({cmds:body(p),end:printCmd()});
 
 /* ---------- เปิดไฟล์ ---------- */
 let pdfjs;
@@ -286,7 +214,7 @@ $('txt').oninput=fromText;
 for(const k of FIELDS)$(k).onchange=()=>{save();if($('txt').value.trim())fromText();else if(file&&['w','h','rot','trim'].includes(k))load(file,cur);else show()};
 $('prev').onclick=()=>{cur--;show()};$('next').onclick=()=>{cur++;show()};
 $('spp').onclick=()=>connect(connectSpp);$('ble').onclick=()=>connect(connectBle);
-$('test').onclick=()=>send([()=>({end:testJob()})]);$('one').onclick=()=>send([pageJob(pages[cur])]);$('all').onclick=()=>send(pages.map(pageJob));
+$('test').onclick=()=>send([testJob]);$('one').onclick=()=>send([()=>job(pages[cur])]);$('all').onclick=()=>send(pages.map(p=>()=>job(p)));
 $('stop').onclick=()=>{stopNow=true};
 show();
 if(FIREFOX&&LINUX)say('ยังไม่ได้เชื่อมต่อเครื่องพิมพ์\nFirefox บน Linux ต้องตั้งค่าเพิ่มก่อนใช้ Bluetooth');
