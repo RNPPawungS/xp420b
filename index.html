@@ -39,7 +39,8 @@ progress{width:100%;height:12px}details{margin-top:12px}summary{padding:10px 0;f
 <label>กว้าง (มม.)<input type="number" id="w" value="100" min="20" max="108"></label>
 <label>สูง (มม.)<input type="number" id="h" value="150" min="10" max="300"></label>
 <label>ช่องว่างระหว่างฉลาก (มม.)<input type="number" id="gap" value="2" min="0" max="10" step="0.5"></label>
-<label>ความเข้ม (0-15)<input type="number" id="den" value="8" min="0" max="15"></label>
+<label>ความเข้ม (15 เข้มสุด)<input type="number" id="den" value="15" min="0" max="15"></label>
+<label>ความเร็ว<select id="spd"><option value="2">2 นิ้ว/วินาที (ช้าสุด)</option><option value="3">3 นิ้ว/วินาที</option><option value="4">4 นิ้ว/วินาที</option><option value="5">5 นิ้ว/วินาที</option><option value="6">6 นิ้ว/วินาที (เร็วสุด)</option></select></label>
 <label>เลื่อนขวา (มม.)<input type="number" id="ox" value="0" min="-20" max="20" step="0.5"></label>
 <label>เลื่อนลง (มม.)<input type="number" id="oy" value="0" min="-20" max="20" step="0.5"></label>
 <label>หมุนภาพ<select id="rot"><option value="auto">อัตโนมัติ</option><option value="0">0°</option><option value="90">90°</option><option value="180">180°</option><option value="270">270°</option></select></label>
@@ -55,11 +56,11 @@ progress{width:100%;height:12px}details{margin-top:12px}summary{padding:10px 0;f
 <script>
 {
 const $=i=>document.getElementById(i), DPMM=8; // 203 dpi
-const FIELDS=['w','h','gap','den','ox','oy','rot','thr','dith','inv','flip','fs'];
+const FIELDS=['w','h','gap','den','spd','ox','oy','rot','thr','dith','inv','flip','fs'];
 let pages=[],cur=0,link=null,busy=false,stopNow=false,loadId=0;
 
 /* ---------- ค่าที่ตั้งไว้ ---------- */
-try{const s=JSON.parse(localStorage.xp420b||'{}');for(const k of FIELDS)if(k in s){const e=$(k);e.type==='checkbox'?e.checked=s[k]:e.value=s[k]}}catch{}
+try{const s=JSON.parse(localStorage.xp420b||'{}');if(!('spd' in s))delete s.den; /* ค่าจากรุ่นก่อน: ใช้ความเข้มเริ่มต้นใหม่ */for(const k of FIELDS)if(k in s){const e=$(k);e.type==='checkbox'?e.checked=s[k]:e.value=s[k]}}catch{}
 function save(){try{localStorage.xp420b=JSON.stringify(Object.fromEntries(FIELDS.map(k=>[k,$(k).type==='checkbox'?$(k).checked:$(k).value])))}catch{}}
 function num(id){const e=$(id),v=parseFloat(e.value);return Math.min(+e.max,Math.max(+e.min,Number.isFinite(v)?v:+e.defaultValue))}
 function say(t,bad){$('msg').textContent=t;$('msg').classList.toggle('bad',!!bad)}
@@ -112,7 +113,7 @@ function ui(){
 
 /* ---------- คำสั่ง TSPL ---------- */
 const enc=new TextEncoder();
-const head=()=>`SIZE ${num('w')} mm,${num('h')} mm\r\nGAP ${num('gap')} mm,0 mm\r\nDIRECTION ${$('flip').checked?0:1}\r\nREFERENCE 0,0\r\nSPEED 4\r\nDENSITY ${Math.round(num('den'))}\r\nCLS\r\n`;
+const head=()=>`SIZE ${num('w')} mm,${num('h')} mm\r\nGAP ${num('gap')} mm,0 mm\r\nDIRECTION ${$('flip').checked?0:1}\r\nREFERENCE 0,0\r\nSPEED ${$('spd').value}\r\nDENSITY ${Math.round(num('den'))}\r\nCLS\r\n`;
 function job(src){
   const r=render(src),b=$('inv').checked?r.bits.map(v=>~v&255):r.bits;
   const a=enc.encode(`\r\n${head()}BITMAP 0,0,${r.wb},${r.H},0,`),z=enc.encode(`\r\nPRINT 1,${Math.round(num('copies'))}\r\n`);
@@ -170,7 +171,7 @@ async function load(f){
   try{let out=[];
     if(f.type==='application/pdf'||/\.pdf$/i.test(f.name)){
       const doc=await(await getPdf()).getDocument({data:await f.arrayBuffer(),isEvalSupported:false}).promise,{W,H}=size();
-      for(let n=1;n<=doc.numPages;n++){const p=await doc.getPage(n),v=p.getViewport({scale:1}),k=Math.min(3,Math.max(W,H)/Math.max(v.width,v.height)),vp=p.getViewport({scale:k});
+      for(let n=1;n<=doc.numPages;n++){const p=await doc.getPage(n),v=p.getViewport({scale:1}),rr=$('rot').value,side=rr==='auto'?(v.width>v.height)!==(W>H):+rr%180!==0,k=Math.min(6,side?Math.min(W/v.height,H/v.width):Math.min(W/v.width,H/v.height)),vp=p.getViewport({scale:k});
         const c=document.createElement('canvas');c.width=Math.round(vp.width);c.height=Math.round(vp.height);
         await p.render({canvasContext:c.getContext('2d'),viewport:vp}).promise;out.push(c);if(id!==loadId)return}
     }else out=[await createImageBitmap(f)];
