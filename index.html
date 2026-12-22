@@ -45,6 +45,7 @@ progress{width:100%;height:12px}details{margin-top:12px}summary{padding:10px 0;f
 <label>เลื่อนลง (มม.)<input type="number" id="oy" value="0" min="-20" max="20" step="0.5"></label>
 <label>หมุนภาพ<select id="rot"><option value="auto">อัตโนมัติ</option><option value="0">0°</option><option value="90">90°</option><option value="180">180°</option><option value="270">270°</option></select></label>
 <label>จุดตัดขาว-ดำ<input type="number" id="thr" value="160" min="1" max="254"></label>
+<label class="c"><input type="checkbox" id="trim" checked>ตัดขอบขาวแล้วขยายเต็มฉลาก</label>
 <label class="c"><input type="checkbox" id="dith">ไล่เฉดสำหรับรูปถ่าย</label>
 <label class="c"><input type="checkbox" id="inv">สลับขาว-ดำ ถ้าพิมพ์ออกมากลับสี</label>
 <label class="c"><input type="checkbox" id="flip">กลับหัวฉลาก</label></div></details></section></div>
@@ -56,7 +57,7 @@ progress{width:100%;height:12px}details{margin-top:12px}summary{padding:10px 0;f
 <script>
 {
 const $=i=>document.getElementById(i), DPMM=8; // 203 dpi
-const FIELDS=['w','h','gap','den','spd','ox','oy','rot','thr','dith','inv','flip','fs'];
+const FIELDS=['w','h','gap','den','spd','ox','oy','rot','trim','thr','dith','inv','flip','fs'];
 let pages=[],cur=0,link=null,busy=false,stopNow=false,loadId=0;
 
 /* ---------- ค่าที่ตั้งไว้ ---------- */
@@ -67,14 +68,31 @@ function say(t,bad){$('msg').textContent=t;$('msg').classList.toggle('bad',!!bad
 
 /* ---------- วาดฉลากเป็นภาพขาว-ดำ ---------- */
 function size(){const wb=Math.ceil(num('w')*DPMM/8);return{wb,W:wb*8,H:Math.round(num('h')*DPMM)}}
+// หาสัดส่วนที่ใหญ่ที่สุดที่ยังอยู่ในฉลาก โดยไม่ยืดภาพ (เว้นขอบ m จุด)
+function fit(w,h,m){
+  const{W,H}=size(),up=Math.min((W-2*m)/w,(H-2*m)/h),side=Math.min((W-2*m)/h,(H-2*m)/w);let r=$('rot').value;
+  r=r==='auto'?(side>up*1.15?90:0):+r;return{r,k:r%180?side:up};
+}
+// กรอบของเนื้อหาที่ไม่ใช่สีขาว หน่วยเป็นพิกเซลของ src
+function inkBox(src){
+  const full={x:0,y:0,w:src.width,h:src.height};if(!$('trim').checked)return full;
+  const q=Math.min(1,1200/Math.max(src.width,src.height)),w=Math.max(1,Math.round(src.width*q)),h=Math.max(1,Math.round(src.height*q)),c=document.createElement('canvas');c.width=w;c.height=h;
+  const x=c.getContext('2d',{willReadFrequently:true});x.fillStyle='#fff';x.fillRect(0,0,w,h);x.drawImage(src,0,0,w,h);
+  const d=x.getImageData(0,0,w,h).data;let a=w,b=h,e=-1,f=-1;
+  for(let j=0,i=0;j<h;j++)for(let n=0;n<w;n++,i+=4)if(d[i]*.299+d[i+1]*.587+d[i+2]*.114<235){if(n<a)a=n;if(n>e)e=n;if(j<b)b=j;f=j}
+  if(e<0)return full;
+  a=Math.max(0,a-1);b=Math.max(0,b-1);e=Math.min(w,e+2);f=Math.min(h,f+2);
+  const sx=src.width/w,sy=src.height/h;return{x:a*sx,y:b*sy,w:(e-a)*sx,h:(f-b)*sy};
+}
+const EDGE=DPMM; // เว้นขอบ 1 มม. กันภาพตกขอบ
 function render(src){
   const{wb,W,H}=size(),c=document.createElement('canvas');c.width=W;c.height=H;
   const x=c.getContext('2d',{willReadFrequently:true});x.fillStyle='#fff';x.fillRect(0,0,W,H);
   if(src){
-    let r=$('rot').value;r=r==='auto'?((src.width>src.height)!==(W>H)?90:0):+r;
-    const side=r%180!==0,sw=side?src.height:src.width,sh=side?src.width:src.height,k=Math.min(W/sw,H/sh);
+    const b=src.box||{x:0,y:0,w:src.width,h:src.height};let{r,k}=fit(b.w,b.h,src.raw?0:EDGE);
+    if(Math.abs(k-1)<.01)k=1; // วาดไว้ตรงขนาดแล้ว ไม่ต้องย่อขยายซ้ำ
     x.translate(W/2+num('ox')*DPMM,H/2+num('oy')*DPMM);x.rotate(r*Math.PI/180);x.imageSmoothingQuality='high';
-    x.drawImage(src,-src.width*k/2,-src.height*k/2,src.width*k,src.height*k);x.setTransform(1,0,0,1,0,0);
+    x.drawImage(src,b.x,b.y,b.w,b.h,-b.w*k/2,-b.h*k/2,b.w*k,b.h*k);x.setTransform(1,0,0,1,0,0);
   }
   const im=x.getImageData(0,0,W,H),d=im.data,g=new Float32Array(W*H),thr=num('thr'),dith=$('dith').checked;
   for(let i=0;i<g.length;i++)g[i]=d[i*4]*.299+d[i*4+1]*.587+d[i*4+2]*.114;
@@ -99,7 +117,7 @@ function textPage(t){
       for(const{segment:ch}of new Intl.Segmenter('th').segment(p)){if(s&&x.measureText(s+ch).width>W-2*m){out.push(s);s=''}s+=ch}
     }out.push(s)}
   out.forEach((s,i)=>x.fillText(s,m,m+f*1.1+i*lh));
-  c.over=m+out.length*lh>H;return c;
+  c.raw=true;c.over=m+out.length*lh>H;return c;
 }
 function show(){
   const r=render(pages[cur]),p=$('pv');p.width=r.W;p.height=r.H;p.getContext('2d').drawImage(r.c,0,0);
@@ -166,23 +184,29 @@ async function getPdf(){
     const m=await import(u('pdf-main'));m.GlobalWorkerOptions.workerSrc=u('pdf-worker');pdfjs=m}
   return pdfjs;
 }
-async function load(f){
+let file=null;
+async function load(f,at=0){
+  file=f;
   const id=++loadId;say('กำลังเปิดไฟล์');
   try{let out=[];
     if(f.type==='application/pdf'||/\.pdf$/i.test(f.name)){
-      const doc=await(await getPdf()).getDocument({data:await f.arrayBuffer(),isEvalSupported:false}).promise,{W,H}=size();
-      for(let n=1;n<=doc.numPages;n++){const p=await doc.getPage(n),v=p.getViewport({scale:1}),rr=$('rot').value,side=rr==='auto'?(v.width>v.height)!==(W>H):+rr%180!==0,k=Math.min(6,side?Math.min(W/v.height,H/v.width):Math.min(W/v.width,H/v.height)),vp=p.getViewport({scale:k});
-        const c=document.createElement('canvas');c.width=Math.round(vp.width);c.height=Math.round(vp.height);
-        await p.render({canvasContext:c.getContext('2d'),viewport:vp}).promise;out.push(c);if(id!==loadId)return}
-    }else out=[await createImageBitmap(f)];
-    if(id!==loadId)return;pages=out;cur=0;$('txt').value='';show();say(`เปิด ${f.name} แล้ว ${out.length} หน้า`+(link?'':'\nยังไม่ได้เชื่อมต่อเครื่องพิมพ์'));
+      const doc=await(await getPdf()).getDocument({data:await f.arrayBuffer(),isEvalSupported:false}).promise;
+      const draw=async(p,vp,w,h)=>{const c=document.createElement('canvas');c.width=w;c.height=h;await p.render({canvasContext:c.getContext('2d'),viewport:vp}).promise;return c};
+      for(let n=1;n<=doc.numPages;n++){
+        // รอบแรกหากรอบเนื้อหา รอบสองวาดเฉพาะกรอบนั้นที่ความละเอียดของเครื่องพิมพ์
+        const p=await doc.getPage(n),v=p.getViewport({scale:1}),q=1200/Math.max(v.width,v.height),pv=p.getViewport({scale:q});
+        const b=inkBox(await draw(p,pv,Math.round(pv.width),Math.round(pv.height))),{k}=fit(b.w,b.h,EDGE),z=q*k;
+        out.push(await draw(p,p.getViewport({scale:z,offsetX:-b.x*k,offsetY:-b.y*k}),2*Math.round(b.w*k/2),2*Math.round(b.h*k/2)));
+        if(id!==loadId)return}
+    }else{const im=await createImageBitmap(f);im.box=inkBox(im);out=[im]}
+    if(id!==loadId)return;pages=out;cur=Math.min(at,out.length-1);$('txt').value='';show();say(`เปิด ${f.name} แล้ว ${out.length} หน้า`+(link?'':'\nยังไม่ได้เชื่อมต่อเครื่องพิมพ์'));
   }catch(e){if(id===loadId)say(`เปิดไฟล์ไม่ได้: ${e.message}`,1)}
 }
-function fromText(){loadId++;const t=$('txt').value;pages=t.trim()?[textPage(t)]:[];cur=0;$('file').value='';show();if(pages[0]?.over)say('ข้อความยาวเกินฉลาก ลดขนาดตัวอักษรลง',1)}
+function fromText(){loadId++;file=null;const t=$('txt').value;pages=t.trim()?[textPage(t)]:[];cur=0;$('file').value='';show();if(pages[0]?.over)say('ข้อความยาวเกินฉลาก ลดขนาดตัวอักษรลง',1)}
 
 $('file').onchange=e=>e.target.files[0]&&load(e.target.files[0]);
 $('txt').oninput=fromText;
-for(const k of FIELDS)$(k).onchange=()=>{save();if($('txt').value.trim())fromText();else show()};
+for(const k of FIELDS)$(k).onchange=()=>{save();if($('txt').value.trim())fromText();else if(file&&['w','h','rot','trim'].includes(k))load(file,cur);else show()};
 $('prev').onclick=()=>{cur--;show()};$('next').onclick=()=>{cur++;show()};
 $('spp').onclick=()=>connect(connectSpp);$('ble').onclick=()=>connect(connectBle);
 $('test').onclick=()=>send([testJob]);$('one').onclick=()=>send([()=>job(pages[cur])]);$('all').onclick=()=>send(pages.map(p=>()=>job(p)));
