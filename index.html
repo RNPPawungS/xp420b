@@ -201,7 +201,7 @@ function noPrinter(){
   return`ยังไม่ได้เลือกเครื่องพิมพ์\nถ้าไม่มีชื่อเครื่องพิมพ์ในรายการ: 1) เปิดเครื่องพิมพ์ 2) จับคู่ในการตั้งค่า Bluetooth ของ${ANDROID?'มือถือ':'คอมพิวเตอร์'} 3) ปิดหน้านี้ในอุปกรณ์อื่นที่เชื่อมต่ออยู่ แล้วลองใหม่`;
 }
 async function connect(fn){
-  try{const l=await fn();link=l;l.fresh=true;ready=null;say(`เชื่อมต่อแล้ว: ${l.name}\nกดพิมพ์ใบทดสอบก่อนใช้งานจริง`)}
+  try{const l=await fn();link=l;l.fresh=true;ready=null;quietUntil=0;say(`เชื่อมต่อแล้ว: ${l.name}\nกดพิมพ์ใบทดสอบก่อนใช้งานจริง`)}
   catch(e){FIREFOX&&fn===connectBle?say('Firefox ไม่รองรับการเชื่อมต่อแบบ BLE\nใช้ปุ่มเชื่อมต่อ Bluetooth หรือเปิดด้วย Google Chrome',1):['NotFoundError','NotAllowedError','SecurityError'].includes(e.name)?say(noPrinter()):say(`เชื่อมต่อไม่ได้: ${e.message}`,1)}ui();queue();
 }
 // เติมบรรทัดว่างครั้งแรกหลังเชื่อมต่อ เผื่อครั้งก่อนมีคำสั่งภาพค้างส่งไม่ครบ
@@ -217,11 +217,13 @@ async function transmit(l,cmds,progress,cancelled){
 }
 
 /* ส่งภาพไปรอในหน่วยความจำเครื่องพิมพ์ แล้วค่อยส่ง PRINT ตอนกดพิมพ์ */
-let ready=null,loading=null,timer=0;
+let ready=null,loading=null,timer=0,quietUntil=0;
+// เวลาพิมพ์โดยประมาณของ n ใบ (มิลลิวินาที) ระหว่างนี้ไม่ส่งข้อมูลล่วงหน้า เพราะอาจทำให้เครื่องหยุดกลางใบ
+const printMs=n=>n*(num('h')+num('gap'))/(+$('spd').value*25.4)*1000+2000;
 const note=t=>{$('rd').textContent=t};
 function queue(ms=700){
   clearTimeout(timer);note('');if(loading)loading.stop=true;
-  if(link&&!busy&&pages[cur]&&$('pre').checked)timer=setTimeout(preload,ms);
+  if(link&&!busy&&pages[cur]&&$('pre').checked){const wait=quietUntil-performance.now();if(wait>ms)note('รอเครื่องพิมพ์พิมพ์ใบนี้ให้จบ');timer=setTimeout(preload,Math.max(ms,wait))}
 }
 async function preload(){
   if(loading)await loading.done;
@@ -245,10 +247,10 @@ async function send(makers){
       const hit=job.cmds&&ready&&ready.l===l&&same(ready.cmds,job.cmds),out=hit?[job.end]:[...(job.cmds||[]),job.end];
       ready=null;note('');sent+=bytes(out);
       await transmit(l,out,f=>{$('bar').value=(done+f)/makers.length});
-      done++}
+      done++;quietUntil=Math.max(quietUntil,performance.now())+printMs(job.cmds?Math.round(num('copies')):1)}
     say(stopNow?`หยุดแล้ว ส่งไป ${done} จาก ${makers.length} ใบ`:`ส่งไปที่เครื่องพิมพ์แล้ว ${done} ใบ (${(sent/1024).toFixed(1)} KB ใน ${((performance.now()-t0)/1000).toFixed(1)} วินาที)`)}
   catch(e){say(`ส่งไม่สำเร็จ: ${e.message}\nปิดเปิดเครื่องพิมพ์แล้วเชื่อมต่อใหม่`,1);if(link===l)await drop()}
-  busy=false;ui();queue(1500);
+  busy=false;ui();queue();
 }
 const pageJob=p=>()=>({cmds:body(p),end:printCmd()});
 
