@@ -11,16 +11,20 @@ import android.content.ActivityNotFoundException;
 import android.content.Intent;
 import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
+import android.content.res.Configuration;
 import android.database.Cursor;
 import android.graphics.Insets;
+import android.graphics.drawable.ColorDrawable;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
 import android.provider.OpenableColumns;
 import android.provider.Settings;
 import android.util.Base64;
+import android.view.View;
 import android.view.WindowInsets;
 import android.webkit.JavascriptInterface;
+import android.webkit.RenderProcessGoneDetail;
 import android.webkit.ValueCallback;
 import android.webkit.WebChromeClient;
 import android.webkit.WebResourceRequest;
@@ -49,6 +53,7 @@ public class MainActivity extends Activity {
 
     private final ExecutorService worker = Executors.newSingleThreadExecutor();
     private final Printer printer = new Printer(() -> js("rnpLost()"));
+    private FrameLayout root;
     private WebView web;
     private SharedPreferences prefs;
     private ValueCallback<Uri[]> fileCallback;
@@ -63,7 +68,7 @@ public class MainActivity extends Activity {
     protected void onCreate(Bundle state) {
         super.onCreate(state);
         prefs = getSharedPreferences("printer", MODE_PRIVATE);
-        FrameLayout root = new FrameLayout(this);
+        root = new FrameLayout(this);
         web = new WebView(this);
         root.addView(web);
         root.setOnApplyWindowInsetsListener((v, in) -> {
@@ -75,14 +80,33 @@ public class MainActivity extends Activity {
             return v.onApplyWindowInsets(in);
         });
         setContentView(root);
+        colorBars();
         web.getSettings().setJavaScriptEnabled(true);
         web.getSettings().setDomStorageEnabled(true);
         web.getSettings().setAllowFileAccess(false);
+        web.setBackgroundColor(0);   // the page's color shows while it loads
         web.addJavascriptInterface(new Bridge(), "RNPApp");
         web.setWebViewClient(new Client());
         web.setWebChromeClient(new Chrome());
         if (state == null) pendingShare = getIntent();
         web.loadUrl("https://" + HOST + "/index.html");
+    }
+
+    @Override
+    public void onConfigurationChanged(Configuration c) {
+        super.onConfigurationChanged(c);
+        colorBars();
+    }
+
+    /** The page's own background behind the system bars, with icons that show on it. */
+    private void colorBars() {
+        boolean dark = (getResources().getConfiguration().uiMode & Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES;
+        int color = dark ? 0xFF1C190D : 0xFFFFD21F;
+        root.setBackgroundColor(color);
+        getWindow().setBackgroundDrawable(new ColorDrawable(color));
+        getWindow().setStatusBarColor(color);       // these two only matter before Android 15
+        getWindow().setNavigationBarColor(color);
+        root.setSystemUiVisibility(dark ? 0 : View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR | View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR);
     }
 
     @Override
@@ -288,6 +312,13 @@ public class MainActivity extends Activity {
     /* ---------- the page ---------- */
 
     private final class Client extends WebViewClient {
+        /** Android may stop the page's process when memory is short: start the page again instead of closing the app. */
+        @Override
+        public boolean onRenderProcessGone(WebView v, RenderProcessGoneDetail d) {
+            recreate();
+            return true;
+        }
+
         @Override
         public WebResourceResponse shouldInterceptRequest(WebView v, WebResourceRequest r) {
             Uri u = r.getUrl();
