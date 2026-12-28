@@ -1,0 +1,38 @@
+plugins { id 'com.android.application' }
+
+// Signing key: kept outside the repository. Without it `assembleRelease` gives an unsigned APK.
+def keyFile = System.getenv('RNP_KEYSTORE')
+
+// The app shows the same page as the website, so the two cannot drift apart.
+def page = tasks.register('copyPage', Sync) {
+    from rootProject.file('../index.html')
+    into layout.buildDirectory.dir('generated/page')
+}
+
+android {
+    namespace 'com.rnppawungs.label'
+    compileSdk 35
+    defaultConfig {
+        applicationId 'com.rnppawungs.label'
+        minSdk 29
+        targetSdk 35
+        versionCode 1
+        versionName '1.0.0'
+    }
+    buildFeatures { buildConfig true }
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+    sourceSets.main.assets.srcDir layout.buildDirectory.dir('generated/page')
+    signingConfigs {
+        if (keyFile) release {
+            storeFile file(keyFile)
+            storePassword System.getenv('RNP_KEYSTORE_PASSWORD')
+            keyAlias 'rnplabel'
+            keyPassword System.getenv('RNP_KEYSTORE_PASSWORD')
+        }
+    }
+    buildTypes { release { if (keyFile) signingConfig signingConfigs.release } }
+}
+tasks.named('preBuild') { dependsOn page }

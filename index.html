@@ -30,10 +30,11 @@ progress{width:100%;height:12px}details{margin-top:12px}summary{padding:10px 0;f
 <progress id="bar" value="0" max="1" hidden></progress></section>
 <div style="display:grid;gap:16px">
 <section><h2>เชื่อมต่อ</h2><div class="row"><button class="go" id="spp">เชื่อมต่อ Bluetooth</button><button id="ble">เชื่อมต่อแบบ BLE</button></div>
-<p>จับคู่เครื่องพิมพ์ในการตั้งค่า Bluetooth ของเครื่องที่ใช้อยู่ก่อน แนะนำให้เปิดหน้านี้ด้วย Google Chrome ถ้าปุ่มแรกไม่พบเครื่องพิมพ์ ให้ลองแบบ BLE</p>
+<p id="how">จับคู่เครื่องพิมพ์ในการตั้งค่า Bluetooth ของเครื่องที่ใช้อยู่ก่อน แนะนำให้เปิดหน้านี้ด้วย Google Chrome ถ้าปุ่มแรกไม่พบเครื่องพิมพ์ ให้ลองแบบ BLE</p>
 <button id="test" disabled>พิมพ์ใบทดสอบ</button></section>
 <section><h2>เนื้อหา</h2><label>เลือกรูปหรือ PDF<input type="file" id="file" accept="image/*,application/pdf"></label>
 <label style="margin-top:12px">หรือพิมพ์ข้อความ<textarea id="txt" placeholder="ชื่อผู้รับ ที่อยู่ เบอร์โทร"></textarea></label>
+<label style="margin-top:12px">เอกสารหน้าใหญ่ เช่น A4<select id="a4"><option value="1">1 ฉลากต่อหน้า</option><option value="2">2 ฉลากต่อหน้า (ตัวหนังสือใหญ่ขึ้น)</option></select></label>
 <div class="g"><label>ขนาดตัวอักษร (มม.)<input type="number" id="fs" value="7" min="2" max="40" step="0.5"></label><label>จำนวนชุด<input type="number" id="copies" value="1" min="1" max="99"></label></div>
 <details><summary>ตั้งค่าฉลากและความเข้ม</summary><div class="g">
 <label>กว้าง (มม.)<input type="number" id="w" value="100" min="20" max="108"></label>
@@ -57,7 +58,7 @@ progress{width:100%;height:12px}details{margin-top:12px}summary{padding:10px 0;f
 <script>
 {
 const $=i=>document.getElementById(i), DPMM=8; // 203 dpi
-const FIELDS=['w','h','gap','den','spd','ox','oy','rot','trim','thr','dith','inv','flip','fs'];
+const FIELDS=['w','h','gap','den','spd','ox','oy','rot','trim','thr','dith','inv','flip','fs','a4'];
 let pages=[],cur=0,link=null,busy=false,stopNow=false,loadId=0;
 
 /* ---------- ค่าที่ตั้งไว้ ---------- */
@@ -74,8 +75,8 @@ function fit(w,h,m){
   r=r==='auto'?(side>up*1.15?90:0):+r;return{r,k:r%180?side:up};
 }
 // กรอบของเนื้อหาที่ไม่ใช่สีขาว หน่วยเป็นพิกเซลของ src
-function inkBox(src){
-  const full={x:0,y:0,w:src.width,h:src.height};if(!$('trim').checked)return full;
+function inkBox(src,always){
+  const full={x:0,y:0,w:src.width,h:src.height};if(!always&&!$('trim').checked)return full;
   const q=Math.min(1,1200/Math.max(src.width,src.height)),w=Math.max(1,Math.round(src.width*q)),h=Math.max(1,Math.round(src.height*q)),c=document.createElement('canvas');c.width=w;c.height=h;
   const x=c.getContext('2d',{willReadFrequently:true});x.fillStyle='#fff';x.fillRect(0,0,w,h);x.drawImage(src,0,0,w,h);
   const d=x.getImageData(0,0,w,h).data;let a=w,b=h,e=-1,f=-1;
@@ -85,6 +86,36 @@ function inkBox(src){
   const sx=src.width/w,sy=src.height/h;return{x:a*sx,y:b*sy,w:(e-a)*sx,h:(f-b)*sy};
 }
 const EDGE=DPMM; // เว้นขอบ 1 มม. กันภาพตกขอบ
+/* ---------- แบ่งหน้าใหญ่เป็น 2 ฉลาก (วิธีเดียวกับ RNP Label บน Windows) ---------- */
+const SPLIT_BELOW=.75; // ถ้าฉลากเดียวยังได้ขนาดเกินนี้ ไม่ต้องแบ่ง เช่น ใบปะหน้าเล็กบนหน้า A4
+// src คือภาพทั้งหน้า, mm คือขนาดจริงต่อพิกเซล คืนกรอบของแต่ละครึ่ง หรือ null ถ้าไม่ต้องแบ่ง
+function halves(src,mm){
+  if($('a4').value!=='2'||!mm)return null;
+  const b=inkBox(src,true);if(fit(b.w,b.h,EDGE).k/DPMM/mm>=SPLIT_BELOW)return null;
+  const wide=b.w>b.h,len=wide?b.w:b.h,cut=quietLine(src,b,wide),side=Math.max(cut,len-cut);
+  // full คือขนาดที่ใช้คำนวณสัดส่วน ให้ทั้งสองครึ่งย่อเท่ากัน
+  return[[0,cut],[cut,len-cut]].map(([at,n])=>wide?{x:b.x+at,y:b.y,w:n,h:b.h,fw:side,fh:b.h}:{x:b.x,y:b.y+at,w:b.w,h:n,fw:b.w,fh:side});
+}
+// หาแนวตัดใกล้กลางหน้า (ห่างไม่เกิน 8%) ที่มีหมึกน้อยที่สุด เพื่อไม่ตัดกลางบรรทัด
+function quietLine(src,b,wide){
+  const q=Math.min(1,1600/Math.max(b.w,b.h)),len=Math.max(1,Math.round((wide?b.w:b.h)*q)),across=Math.max(1,Math.round((wide?b.h:b.w)*q));
+  const c=document.createElement('canvas');c.width=wide?len:across;c.height=wide?across:len;
+  const x=c.getContext('2d',{willReadFrequently:true});x.fillStyle='#fff';x.fillRect(0,0,c.width,c.height);x.drawImage(src,b.x,b.y,b.w,b.h,0,0,c.width,c.height);
+  const d=x.getImageData(0,0,c.width,c.height).data,from=Math.floor(len*.42),to=Math.max(from+1,Math.floor(len*.58)),ink=[];
+  for(let l=from;l<to;l++){let n=0;for(let a=0;a<across;a++){const i=4*(wide?a*c.width+l:l*c.width+a);if(d[i]*.299+d[i+1]*.587+d[i+2]*.114<200)n++}ink.push(n)}
+  // ช่องว่างระหว่างบรรทัดสูงใกล้เคียงกัน เลือกช่องที่สูงพอและใกล้กลางที่สุด
+  const least=Math.min(...ink),bands=[];
+  for(let i=0;i<ink.length;i++){const st=i;while(i<ink.length&&ink[i]===least)i++;if(i>st)bands.push([from+st,i-st])}
+  const tall=Math.max(...bands.map(v=>v[1]));let best=from;
+  for(const[at,n]of bands){const m=at+n/2;if(n>=tall*.6&&Math.abs(m-len/2)<Math.abs(best-len/2))best=m}
+  return best/q;
+}
+const even=v=>2*Math.max(1,Math.round(v/2));
+// วางครึ่งหน้าชิดต้นฉลากบนพื้นขาวขนาดเท่ากันทั้งสองใบ
+function placeHalf(part,b,k){
+  const c=document.createElement('canvas');c.width=even(b.fw*k);c.height=even(b.fh*k);
+  const x=c.getContext('2d');x.fillStyle='#fff';x.fillRect(0,0,c.width,c.height);x.imageSmoothingQuality='high';part(x,c);return c;
+}
 function render(src){
   const{wb,W,H}=size(),c=document.createElement('canvas');c.width=W;c.height=H;
   const x=c.getContext('2d',{willReadFrequently:true});x.fillStyle='#fff';x.fillRect(0,0,W,H);
@@ -139,10 +170,28 @@ function job(src){
 }
 function testJob(){const{W,H}=size();return enc.encode(`\r\n${head()}BOX 16,16,${W-16},${H-16},4\r\nTEXT 48,60,"3",0,2,2,"XP-420B OK"\r\nTEXT 48,130,"3",0,1,1,"${num('w')} x ${num('h')} mm"\r\nQRCODE 48,190,M,8,A,0,"XP-420B"\r\nPRINT 1,1\r\n`)}
 
+/* ---------- แอป Android (โฟลเดอร์ android/) ----------
+   ในแอป window.RNPApp ส่งข้อมูลเข้าเครื่องพิมพ์ให้ เพราะ WebView ไม่มี Web Serial */
+const APP=window.RNPApp,waits=new Map();let callNo=0;
+function appCall(what,arg=''){return new Promise((ok,no)=>{const id=++callNo;waits.set(id,{ok,no});APP.call(id,what,arg)})}
+window.rnpReply=(id,ok,value)=>{const w=waits.get(id);waits.delete(id);if(!w)return;if(ok)w.ok(value);else{const e=Error(value||'ยกเลิก');if(!value)e.name='NotFoundError';w.no(e)}};
+window.rnpLost=()=>{if(link)lost(link)};
+window.rnpShared=async(name,type)=>{
+  try{const a=await fetch('/shared?'+Date.now());if(!a.ok)throw Error('อ่านไฟล์ที่แชร์มาไม่ได้');await load(new File([await a.blob()],name,{type}))}
+  catch(e){say(`เปิดไฟล์ไม่ได้: ${e.message}`,1)}
+};
+window.rnpText=t=>{$('txt').value=t;fromText()};
+async function connectApp(how){
+  say('กำลังเชื่อมต่อเครื่องพิมพ์');let name;
+  try{name=await appCall('connect',how)}catch(e){if(e.name!=='NotFoundError')link=null;throw e} // กดยกเลิกแล้วเครื่องเดิมยังเชื่อมต่ออยู่
+  return{name,size:4096,write:b=>appCall('write',btoa(String.fromCharCode(...b))),close:()=>appCall('close')};
+}
+
 /* ---------- Bluetooth ---------- */
 const lost=l=>{if(link===l){link=null;say('การเชื่อมต่อหลุด กดเชื่อมต่ออีกครั้ง',1);ui()}};
 async function drop(){const l=link;link=null;if(l)await l.close().catch(()=>{})}
 async function connectSpp(){
+  if(APP)return connectApp('pick');
   if(!navigator.serial)throw Error(isSecureContext?'Chrome นี้ไม่รองรับ Bluetooth แบบ Serial (ต้องเป็น Chrome 138 ขึ้นไป) ให้ลองปุ่ม BLE':'ต้องเปิดหน้านี้ผ่านลิงก์ https จึงจะใช้ Bluetooth ได้');
   const port=await navigator.serial.requestPort();await drop();await port.open({baudRate:9600,bufferSize:4096});
   const w=port.writable.getWriter(),l={name:'Bluetooth',size:2048,write:b=>w.write(b),close:async()=>{try{w.releaseLock()}finally{await port.close()}}};
@@ -200,23 +249,41 @@ async function load(f,at=0){
       for(let n=1;n<=doc.numPages;n++){
         // รอบแรกหากรอบเนื้อหา รอบสองวาดเฉพาะกรอบนั้นที่ความละเอียดของเครื่องพิมพ์
         const p=await doc.getPage(n),v=p.getViewport({scale:1}),q=1200/Math.max(v.width,v.height),pv=p.getViewport({scale:q});
-        const b=inkBox(await draw(p,pv,Math.round(pv.width),Math.round(pv.height))),{k}=fit(b.w,b.h,EDGE),z=q*k;
+        const whole=await draw(p,pv,Math.round(pv.width),Math.round(pv.height)),two=halves(whole,25.4/72/q);
+        if(two){
+          for(const b of two){const{k}=fit(b.fw,b.fh,EDGE),part=await draw(p,p.getViewport({scale:q*k,offsetX:-b.x*k,offsetY:-b.y*k}),Math.max(1,Math.round(b.w*k)),Math.max(1,Math.round(b.h*k)));
+            out.push(placeHalf(x=>x.drawImage(part,0,0),b,k))}
+          if(id!==loadId)return;continue}
+        const b=inkBox(whole),{k}=fit(b.w,b.h,EDGE),z=q*k;
         out.push(await draw(p,p.getViewport({scale:z,offsetX:-b.x*k,offsetY:-b.y*k}),2*Math.round(b.w*k/2),2*Math.round(b.h*k/2)));
         if(id!==loadId)return}
-    }else{const im=await createImageBitmap(f);im.box=inkBox(im);out=[im]}
-    if(id!==loadId)return;pages=out;cur=Math.min(at,out.length-1);$('txt').value='';show();say(`เปิด ${f.name} แล้ว ${out.length} หน้า`+(link?'':'\nยังไม่ได้เชื่อมต่อเครื่องพิมพ์'));
+    }else{const im=await createImageBitmap(f),long=Math.max(im.width,im.height),ratio=long/Math.min(im.width,im.height);
+      // รูปไม่บอกขนาดจริง จึงถือว่าเป็นหน้า A4 เมื่อสัดส่วนตรงกับ A4
+      const two=halves(im,Math.abs(ratio-Math.SQRT2)<.035?297/long:0);
+      if(two)out=two.map(b=>{const{k}=fit(b.fw,b.fh,EDGE);return placeHalf(x=>x.drawImage(im,b.x,b.y,b.w,b.h,0,0,b.w*k,b.h*k),b,k)});
+      else{im.box=inkBox(im);out=[im]}}
+    if(id!==loadId)return;pages=out;cur=Math.min(at,out.length-1);$('txt').value='';show();say(`เปิด ${f.name} แล้ว ${out.length} ฉลาก`+(link?'':'\nยังไม่ได้เชื่อมต่อเครื่องพิมพ์'));
   }catch(e){if(id===loadId)say(`เปิดไฟล์ไม่ได้: ${e.message}`,1)}
 }
 function fromText(){loadId++;file=null;const t=$('txt').value;pages=t.trim()?[textPage(t)]:[];cur=0;$('file').value='';show();if(pages[0]?.over)say('ข้อความยาวเกินฉลาก ลดขนาดตัวอักษรลง',1)}
 
 $('file').onchange=e=>e.target.files[0]&&load(e.target.files[0]);
 $('txt').oninput=fromText;
-for(const k of FIELDS)$(k).onchange=()=>{save();if($('txt').value.trim())fromText();else if(file&&['w','h','rot','trim'].includes(k))load(file,cur);else show()};
+for(const k of FIELDS)$(k).onchange=()=>{save();if($('txt').value.trim())fromText();else if(file&&['w','h','rot','trim','a4'].includes(k))load(file,cur);else show()};
 $('prev').onclick=()=>{cur--;show()};$('next').onclick=()=>{cur++;show()};
 $('spp').onclick=()=>connect(connectSpp);$('ble').onclick=()=>connect(connectBle);
 $('test').onclick=()=>send([testJob]);$('one').onclick=()=>send([()=>job(pages[cur])]);$('all').onclick=()=>send(pages.map(p=>()=>job(p)));
 $('stop').onclick=()=>{stopNow=true};
 show();
+if(APP){
+  $('ble').hidden=true;$('spp').textContent='เลือกเครื่องพิมพ์';
+  $('how').textContent='จับคู่เครื่องพิมพ์ในการตั้งค่า Bluetooth ของมือถือก่อน แล้วกดเลือกเครื่องพิมพ์ ครั้งต่อไปแอปจะเชื่อมต่อให้เอง';
+  (async()=>{
+    if(!Promise.withResolvers||!CSS.supports('color','light-dark(#000,#fff)'))say('แอปต้องใช้ Android System WebView รุ่น 123 ขึ้นไป\nอัปเดต Android System WebView และ Chrome ใน Play Store แล้วเปิดแอปใหม่',1);
+    else if(APP.hasPrinter())await connect(()=>connectApp('last'));
+    APP.ready();
+  })();
+}
 if(FIREFOX&&LINUX)say('ยังไม่ได้เชื่อมต่อเครื่องพิมพ์\nFirefox บน Linux ต้องตั้งค่าเพิ่มก่อนใช้ Bluetooth');
 }
 </script></body></html>
